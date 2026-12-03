@@ -147,6 +147,10 @@ Reading a missing field yields the special value `undefined`. `undefined`
 **propagates** through almost everything (arithmetic, comparison, field access,
 most built-ins) instead of raising an error, and `undefined` outputs are
 omitted. So partial inputs are safe. Test explicitly with `is_defined(x)`.
+An out-of-range index on `input` (`input.arr[5]`) is also `undefined`, and so
+is an operator applied to `input` values of mismatched types at runtime (e.g.
+a string compared with a number). An out-of-range index on a literal array is
+a compile error.
 (Exception: `&&`/`||` use Kleene logic — see Operators.)
 
 ## Types
@@ -174,7 +178,7 @@ other operand's type.
 
 ```text
 arithmetic   + - * / %        (numbers; + also concatenates string+string)
-comparison   < <= > >=        (numbers -> bool)
+comparison   < <= > >=        (numbers or strings -> bool)
 equality     == !=            (same-type, structural for arrays/objects)
 logical      && || !          (bools -> bool)
 membership   x in array       (-> bool; right side must be an array)
@@ -184,7 +188,14 @@ access       a.b   a["b"]   a[i]   f(...)   ns::f(...)
 Key constraints (each is a compile error if violated):
 
 - `+` requires both `number` or both `string`. No mixing.
-- `- * / %`, `< <= > >=` require `number`. `/` and `% 0` yield `undefined`.
+- `- * /` require `number`. `/ 0` yields `undefined`.
+- `%` requires `number` and truncates both operands to integers first
+  (`7 % 2.5` is `1`; the result takes the left operand's sign). It yields
+  `undefined` when the right operand truncates to `0` (e.g. `7 % 0.5`) or an
+  operand is outside the 64-bit integer range.
+- `< <= > >=` require both `number` or both `string`. Strings compare
+  lexicographically by code point, case-sensitive (`"Zebra" < "apple"`), which
+  suits ISO 8601 dates in the same format.
 - `&& || !` require `bool`. `&&`/`||` are three-valued (Kleene): `false && x`
   is `false` and `true || x` is `true` even when `x` is `undefined`; otherwise
   an `undefined` operand gives `undefined`.
@@ -258,7 +269,7 @@ every namespace.
 
 - **core:** `int`, `len`, `is_defined`, `is_empty`, `is_number`, `is_string`,
   `is_bool`, `is_array`, `is_object`, `sprintf`, `some`, `every`, `min`, `max`,
-  `sum`, `product`, `fallback`
+  `sum`, `product`, `fallback`, `hash`
 - **arrays:** `concat`, `filter`, `find_index`, `flatten`, `group_by`, `map`,
   `reduce`, `reverse`, `slice`, `unique`, `zip`
 - **strings:** `concat`, `contains`, `starts_with`, `ends_with`, `lower`, `upper`,
@@ -285,7 +296,7 @@ There is no implicit conversion: use `conv::atoi`/`conv::atof` to parse strings,
 1. Declare signals/consts before the rules that use them; never forward-reference.
 2. Bind each local once; never reassign a name within a rule.
 3. Keep operand types consistent — no string/number mixing; comparisons need
-   numbers; logic needs bools.
+   two numbers or two strings; logic needs bools.
 4. Make every `match` exhaustive (`_` or bare-identifier arm).
 5. `emit` argument count must equal the signal's declared parameter count.
 6. Constants must be constant expressions (no `input`, no impure calls, no
@@ -326,7 +337,7 @@ Install with the following command:
 - Linux / macOS: `curl -fsSL https://nodora.org/install.sh | bash`
 - Windows: `irm https://nodora.org/install.ps1 | iex`
 
-Verified against nodora `v0.2.1` (check yours with `nodora version`). 
+Verified against nodora `v0.4.2` (check yours with `nodora version`). 
 The commands and flags may differ on other releases — run `nodora help` to confirm.
 
 ### compile
@@ -341,18 +352,21 @@ a `.json` extension). Prints positioned errors and exits non-zero on failure.
 ### eval / run
 
 ```sh
-nodora eval -f rule.json [-r RuleName] (-i input.json | --stdin) [--debug] [-e "Signal=cmd {1}"]
+nodora eval -f rule.json [-r RuleName] (-i input.json | --stdin) [-q] [--trace] [-e "Signal=cmd {1}"]
 ```
 
 - `-r/--rule`: rule name (optional if the file has exactly one rule)
 - `-i/--input-file` or `--stdin`: the JSON input object
-- `--debug`: print slot/op/emission traces
+- `-q/--quiet`: print only the JSON result; use it when piping the output
+- `--trace` (alias `--debug`): print a step-by-step evaluation report instead
+  of the JSON result; `--trace-lambda-frames N` sets how many lambda
+  invocations are shown per call site (default 3)
 - `-e/--exec "Signal=cmd"`: run a shell command per emission; `{1}`, `{2}`, …
   are replaced by the signal's arguments
 
 ```sh
 echo '{"user_id":"u42","age":17,"country":"us","requests":50,"email_verified":true}' \
-  | nodora eval -f AccountApproval.json --stdin -e "BlockAccount=echo blocked {1}"
+  | nodora eval -f AccountApproval.json --stdin -q -e "BlockAccount=echo blocked {1}"
 ```
 
 Result shape:
