@@ -85,6 +85,57 @@ rule Name {
 }
 ```
 
+### Input schemas
+
+`rule R for T` checks `input` against schema `T`, declared in a separate
+`.schema` file passed with `nodora compile --schema file.schema` (repeatable).
+
+```text
+Point { x: number, y: number }
+
+Payload {
+  count: number
+  point: Point                        // named type, declared in any order
+  names: array<string>
+  items: array<{ value: number }>     // inline object
+  id: string | number                 // union
+  note: string | null                 // must be present, may be null
+  label?: string                      // may be absent, not null
+  "some-key"?: string                 // quote names that aren't identifiers
+}
+```
+
+```text
+rule Check for Payload {
+    out big = input.count > 10
+    out x   = input.point.x
+}
+```
+
+Types:
+
+| Type                               | Accepts                                    |
+| ---------------------------------- | ------------------------------------------ |
+| `string`, `number`, `bool`, `null` | that JSON value                            |
+| `array<T>`                         | an array whose elements are all `T`        |
+| `array`                            | any array                                  |
+| `{ a: T, b?: U }`                  | an object with these fields                |
+| `Name`                             | a declared type (recursion not supported)  |
+| `object`                           | any object; its fields are not checked     |
+| `any`                              | any value                                  |
+| `A \| B`                           | a value of either type                     |
+
+- `?` makes a field optional: it may be absent, but if present it must match
+  the type. To also allow `null`, write `x?: T | null`.
+- Reading a field the schema doesn't declare is a compile error, including
+  inside lambdas (the typo `|it| it.valu` is caught). Fields under `object`
+  or `any` are not checked.
+- Field types are checked against operators and built-ins. A union passes when
+  at least one of its members fits (`input.id + 1` compiles, `input.id && x`
+  does not); at runtime a value that doesn't fit gives `undefined`.
+- At runtime, a missing required field or a wrong type fails the evaluation;
+  extra fields are allowed. An absent optional field reads as `undefined`.
+
 ## Statements
 
 ### Assignment (local binding)
@@ -382,7 +433,7 @@ The commands and flags may differ on other releases — run `nodora help` to con
 ### compile
 
 ```sh
-nodora compile -f rule.ruleset [-o out.json]
+nodora compile -f rule.ruleset [-o out.json] [--schema file.schema ...]
 ```
 
 Parses, type-checks, and compiles the ruleset (defaults to the source path with
@@ -444,5 +495,9 @@ nodora version
   an impure function, or holds a lambda/`match`. Move that logic into a rule.
 - **`symbol '...' already declared`** — duplicate top-level name or a re-bound
   local. Rename.
+- **`unknown property 'x' on 'input'`** — the field isn't in the rule's schema.
+  Fix the name or add it to the schema.
+- **`unknown schema 'T'`** / **`no schema was provided`** — pass the file that
+  declares `T` with `--schema`.
 - **`signal '...' expects N arguments`** — fix the `emit` arity to match the
   `signal` declaration.
