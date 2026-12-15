@@ -141,6 +141,7 @@ time. Read fields with dot or bracket access:
 name = input.user.name
 role = input["user"]["role"]
 tag0 = input.tags[0]
+kind = input.match.type                  // keywords work as field names
 ```
 
 Reading a missing field yields the special value `undefined`. `undefined`
@@ -159,12 +160,18 @@ Nodora is statically typed with **no implicit coercion**.
 
 | Type     | Literals                                               |
 | -------- | ------------------------------------------------------ |
-| `string` | `"hi"`, `""` (escapes `\n \t \r \" \\`)                |
-| `number` | `0`, `42`, `3.14` (64-bit float; no separate int type) |
+| `string` | `"hi"`, `""` (escapes below)                           |
+| `number` | `0`, `3.14`, `1_000_000`, `1e6`, `2.5E-3` (64-bit float; no separate int type) |
 | `bool`   | `true`, `false`                                        |
 | `null`   | `null` (a defined value; distinct from `undefined`)    |
 | `object` | `{ a: 1, "b": "x" }`                                   |
 | `array`  | `[1, 2, 3]`                                            |
+
+String escapes are `\n \t \r \" \\`, `\uXXXX` (4 hex digits) and `\u{X…}`
+(1–6 hex digits, any code point, e.g. `"\u{1F600}"`). Any other escape is a
+compile error, so write a literal backslash as `\\`. In numbers, `_` may only
+sit between digits. A literal with an exponent is a float even when whole, so
+`arr[1e0]` is not a valid index.
 
 `any` is the top type (built-in arg slots). Unions appear in signatures as
 `A|B`. `array<T>` is the element-typed array form used in signatures.
@@ -181,7 +188,9 @@ arithmetic   + - * / %        (numbers; + also concatenates string+string)
 comparison   < <= > >=        (numbers or strings -> bool)
 equality     == !=            (same-type, structural for arrays/objects)
 logical      && || !          (bools -> bool)
-membership   x in array       (-> bool; right side must be an array)
+membership   x in array       (-> bool; element is in the array)
+             s in string      (-> bool; substring; s must be a string)
+             k in object      (-> bool; key exists, even if its value is null; k must be a string)
 access       a.b   a["b"]   a[i]   f(...)   ns::f(...)
 ```
 
@@ -201,7 +210,11 @@ Key constraints (each is a compile error if violated):
   an `undefined` operand gives `undefined`.
 - `==`/`!=` require operands of the same type (except against `null`, which is
   comparable to any type); compare structurally.
-- `in` requires an array on the right.
+- `in` depends on the right side:
+  - array: left side can be any type (`1 in [1, 2]`).
+  - string: left side must be a string (`"an" in "banana"`).
+  - object: left side must be a string (`"zip" in input.address`).
+  - any other type at runtime: `undefined`.
 
 Precedence (high→low): access/call → unary `! -` → `* / %` → `+ -` →
 `< <= > >=` → `in` → `== !=` → `&&` → `||` → conditional. Use parentheses to
@@ -231,9 +244,24 @@ out limit = match input.plan {
 }
 ```
 
-Patterns: number/string/bool/`null` literal (equality), identifier (binds the
-value), `_` (wildcard). A `null` pattern matches any scrutinee type. An arm may
-add a `when <bool>` guard; guarded arms do **not** count toward exhaustiveness.
+Patterns:
+
+- number/string/bool/`null` literal (equality). A `null` pattern is allowed
+  with any scrutinee type.
+- identifier (binds the value) or `_` (wildcard).
+- `in expr`: same test as the `in` operator (`in EU`, `in input.blocked`,
+  `in "abc"`).
+- number ranges: `lo..hi` (half-open), `lo..=hi` (inclusive), `lo..`, `..hi`,
+  `..=hi`. Bounds are number literals (`-10` allowed) or names. Ranges need a
+  number scrutinee, and an empty range (`5..5`, `10..1`) is a compile error.
+  A non-number value at runtime matches no range.
+- alternatives with `|`: `"us" | "ca" | in OTHERS => ...`. Alternatives cannot
+  contain a binding or `_`.
+
+An arm may add a `when <bool>` guard; it applies to all of the arm's
+alternatives. Guarded arms do **not** count toward exhaustiveness, and neither
+do ranges or `in` patterns, so those matches still need `_`. A bool scrutinee
+is exhaustive with `true | false`.
 
 `_` covers every **defined** value but not `undefined`: an undefined scrutinee
 makes the whole `match` `undefined` (the catch-all is not reached). Make the
@@ -241,9 +269,15 @@ scrutinee defined if you need to handle the missing case.
 
 ```text
 out tier = match input.requests {
-    n when n > 1000 => "critical",
-    n when n > 100  => "elevated",
-    _               => "normal",
+    ..100     => "normal",
+    100..1000 => "elevated",
+    1000..    => "critical",
+    _         => "unknown",       // reached by non-number values
+}
+out region = match input.country {
+    "us" | "ca" | "mx" => "north_america",
+    in EU              => "eu",
+    _                  => "other",
 }
 ```
 
@@ -256,6 +290,11 @@ but cannot be an output or come from `input`.
 has_pos = some(input.numbers, |x| x > 0)
 groups  = arrays::group_by(input.items, |it| it.category)
 ```
+
+### Trailing commas
+
+Allowed in arrays, objects, match arms, call arguments, `emit` arguments and
+`signal` parameters, but not in lambda parameters.
 
 ## Built-in functions
 
@@ -323,9 +362,9 @@ rule AccountApproval {
 
     out approved = eligible
     out tier = match input.requests {
-        n when n > 1000 => "critical",
-        n when n > 100  => "elevated",
-        _               => "normal",
+        ..100     => "normal",
+        100..1000 => "elevated",
+        _         => "critical",
     }
 }
 ```
@@ -337,7 +376,7 @@ Install with the following command:
 - Linux / macOS: `curl -fsSL https://nodora.org/install.sh | bash`
 - Windows: `irm https://nodora.org/install.ps1 | iex`
 
-Verified against nodora `v0.4.2` (check yours with `nodora version`). 
+Verified against nodora `v0.7.0` (check yours with `nodora version`). 
 The commands and flags may differ on other releases — run `nodora help` to confirm.
 
 ### compile
@@ -347,7 +386,8 @@ nodora compile -f rule.ruleset [-o out.json]
 ```
 
 Parses, type-checks, and compiles the ruleset (defaults to the source path with
-a `.json` extension). Prints positioned errors and exits non-zero on failure.
+a `.json` extension). Prints `line:col` errors and exits non-zero on failure;
+syntax errors name the unexpected token and what was expected there.
 
 ### eval / run
 
@@ -394,6 +434,12 @@ nodora version
 - **`operator '+' cannot be applied to ...`** — mixed string/number, or comparing
   across types. Convert explicitly (`conv::atoi`, `sprintf`).
 - **`match expression is not exhaustive`** — add a `_` or bare-identifier arm.
+  Ranges and `in` patterns never make a match exhaustive.
+- **`range pattern '...' is empty`** — the bounds are reversed, or equal in a
+  half-open range. Use `..=` to include the upper bound.
+- **`pattern alternatives cannot contain a binding or '_'`** — move the
+  catch-all to its own arm.
+- **`invalid escape sequence`** — escape backslashes as `\\`
 - **`const '...' must be a constant expression`** — the const reads `input`, calls
   an impure function, or holds a lambda/`match`. Move that logic into a rule.
 - **`symbol '...' already declared`** — duplicate top-level name or a re-bound
