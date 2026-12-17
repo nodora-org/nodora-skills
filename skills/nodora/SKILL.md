@@ -332,6 +332,10 @@ out region = match input.country {
 }
 ```
 
+Without a scrutinee, `match { cond => expr, ..., _ => expr }` takes the first
+arm whose `bool` condition is true. `_` is required. A condition that is
+`undefined` skips its arm. Patterns and `when` aren't allowed in this form.
+
 ### Lambdas
 
 Written `|params| body`. Passed to higher-order built-ins. Lambdas are values
